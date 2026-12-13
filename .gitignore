@@ -1,0 +1,19 @@
+# dependências
+/node_modules
+/.pnp
+.pnp.*
+
+# builds
+/.next/
+/out/
+/build
+
+# variáveis de ambiente (NUNCA subir para o GitHub)
+.env
+.env*.local
+
+# logs e sistema
+npm-debug.log*
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts
