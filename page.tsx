@@ -1,426 +1,633 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { supabase, Product, StoreSettings } from '@/lib/supabase';
 import {
-  Search,
-  ShoppingBag,
-  Sparkles,
   Plus,
-  Minus,
+  Pencil,
   Trash2,
-  X,
-  MessageCircle,
-  Lock,
+  Eye,
+  EyeOff,
+  Sparkles,
+  LogOut,
+  Upload,
+  Settings,
+  Package,
+  ExternalLink,
+  Save,
 } from 'lucide-react';
 import Link from 'next/link';
 
-type CartItem = {
-  product: Product;
-  quantity: number;
-};
+export default function AdminPage() {
+  const [session, setSession] = useState<any>(null);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [loadingAuth, setLoadingAuth] = useState(true);
 
-export default function StorePage() {
+  const [activeTab, setActiveTab] = useState<'products' | 'settings'>('products');
   const [products, setProducts] = useState<Product[]>([]);
-  const [settings, setSettings] = useState<StoreSettings | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [settings, setSettings] = useState<StoreSettings>({
+    id: 1,
+    store_name: 'Personalizados da Mili',
+    tagline: '',
+    whatsapp_number: '',
+    banner_url: '',
+  });
 
-  const [search, setSearch] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('Todos');
-  const [cart, setCart] = useState<CartItem[]>([]);
-  const [isCartOpen, setIsCartOpen] = useState(false);
-  const [customNote, setCustomNote] = useState('');
+  // Estado do formulário de produto
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [price, setPrice] = useState('');
+  const [category, setCategory] = useState('Canecas');
+  const [imageUrl, setImageUrl] = useState('');
+  const [isFeatured, setIsFeatured] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    async function loadStore() {
-      const [{ data: prodData }, { data: setData }] = await Promise.all([
-        supabase
-          .from('products')
-          .select('*')
-          .eq('is_active', true)
-          .order('is_featured', { ascending: false })
-          .order('created_at', { ascending: false }),
-        supabase.from('store_settings').select('*').eq('id', 1).single(),
-      ]);
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      setLoadingAuth(false);
+      if (session) fetchAdminData();
+    });
 
-      if (prodData) setProducts(prodData);
-      if (setData) setSettings(setData);
-      setLoading(false);
-    }
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+      if (session) fetchAdminData();
+    });
 
-    loadStore();
+    return () => subscription.unsubscribe();
   }, []);
 
-  const categories = useMemo(() => {
-    const unique = Array.from(new Set(products.map((p) => p.category)));
-    return ['Todos', ...unique];
-  }, [products]);
+  async function fetchAdminData() {
+    const [{ data: prodData }, { data: setData }] = await Promise.all([
+      supabase
+        .from('products')
+        .select('*')
+        .order('created_at', { ascending: false }),
+      supabase.from('store_settings').select('*').eq('id', 1).single(),
+    ]);
+    if (prodData) setProducts(prodData);
+    if (setData) setSettings(setData);
+  }
 
-  const filteredProducts = useMemo(() => {
-    return products.filter((p) => {
-      const matchesCat =
-        selectedCategory === 'Todos' || p.category === selectedCategory;
-      const matchesSearch =
-        p.name.toLowerCase().includes(search.toLowerCase()) ||
-        (p.description || '').toLowerCase().includes(search.toLowerCase());
-      return matchesCat && matchesSearch;
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    const { error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
     });
-  }, [products, selectedCategory, search]);
-
-  const addToCart = (product: Product) => {
-    setCart((prev) => {
-      const exists = prev.find((item) => item.product.id === product.id);
-      if (exists) {
-        return prev.map((item) =>
-          item.product.id === product.id
-            ? { ...item, quantity: item.quantity + 1 }
-            : item
-        );
-      }
-      return [...prev, { product, quantity: 1 }];
-    });
+    if (error) setAuthError('E-mail ou senha inválidos.');
   };
 
-  const updateQuantity = (id: string, delta: number) => {
-    setCart((prev) =>
-      prev
-        .map((item) =>
-          item.product.id === id
-            ? { ...item, quantity: item.quantity + delta }
-            : item
-        )
-        .filter((item) => item.quantity > 0)
-    );
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
   };
 
-  const cartTotal = cart.reduce(
-    (acc, item) => acc + Number(item.product.price) * item.quantity,
-    0
-  );
+  const uploadImage = async (file: File): Promise<string | null> => {
+    setUploading(true);
+    const ext = file.name.split('.').pop();
+    const fileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${ext}`;
 
-  const totalItems = cart.reduce((acc, item) => acc + item.quantity, 0);
+    const { error } = await supabase.storage
+      .from('store-images')
+      .upload(fileName, file);
 
-  const formatPrice = (val: number) =>
-    Number(val).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    setUploading(false);
 
-  const sendWhatsAppOrder = (singleProduct?: Product) => {
-    const phone = (settings?.whatsapp_number || '5571999999999').replace(
-      /\D/g,
-      ''
-    );
-
-    let message = `Olá, Mili! Vim pelo catálogo online e gostaria de encomendar:\n\n`;
-
-    if (singleProduct) {
-      message += `• *1x ${singleProduct.name}* (${formatPrice(singleProduct.price)})\n`;
-    } else {
-      cart.forEach((item) => {
-        message += `• *${item.quantity}x ${item.product.name}* - ${formatPrice(
-          Number(item.product.price) * item.quantity
-        )}\n`;
-      });
-      message += `\n*Total estimado:* ${formatPrice(cartTotal)}\n`;
-      if (customNote.trim()) {
-        message += `\n*Detalhes da personalização:* ${customNote.trim()}\n`;
-      }
+    if (error) {
+      alert('Erro ao enviar imagem: ' + error.message);
+      return null;
     }
 
-    message += `\nPodemos combinar a arte e o prazo?`;
-
-    const url = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
-    window.open(url, '_blank');
+    const { data } = supabase.storage
+      .from('store-images')
+      .getPublicUrl(fileName);
+    return data.publicUrl;
   };
 
-  return (
-    <div className="min-h-screen flex flex-col">
-      {/* Header / Banner */}
-      <header className="relative bg-gradient-to-r from-pink-600 via-rose-500 to-amber-500 text-white shadow-md">
-        {settings?.banner_url && (
-          <img
-            src={settings.banner_url}
-            alt="Capa da Loja"
-            className="absolute inset-0 w-full h-full object-cover opacity-35"
-          />
-        )}
-        <div className="relative max-w-6xl mx-auto px-4 py-12 sm:py-16 flex flex-col sm:flex-row items-center justify-between gap-6">
-          <div className="text-center sm:text-left">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 backdrop-blur-sm text-xs font-semibold tracking-wide uppercase mb-3">
-              <Sparkles className="w-3.5 h-3.5" /> Feito sob encomenda
-            </span>
-            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight drop-shadow-sm">
-              {settings?.store_name || 'Personalizados da Mili'}
+  const handleProductImageChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const url = await uploadImage(file);
+    if (url) setImageUrl(url);
+  };
+
+  const handleBannerImageChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const url = await uploadImage(file);
+    if (url) setSettings((prev) => ({ ...prev, banner_url: url }));
+  };
+
+  const resetForm = () => {
+    setEditingId(null);
+    setName('');
+    setDescription('');
+    setPrice('');
+    setCategory('Canecas');
+    setImageUrl('');
+    setIsFeatured(false);
+  };
+
+  const startEditing = (product: Product) => {
+    setEditingId(product.id);
+    setName(product.name);
+    setDescription(product.description || '');
+    setPrice(String(product.price));
+    setCategory(product.category);
+    setImageUrl(product.image_url || '');
+    setIsFeatured(product.is_featured);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSaveProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+
+    const payload = {
+      name,
+      description,
+      price: parseFloat(price.replace(',', '.')),
+      category,
+      image_url: imageUrl || null,
+      is_featured: isFeatured,
+    };
+
+    if (editingId) {
+      await supabase.from('products').update(payload).eq('id', editingId);
+    } else {
+      await supabase.from('products').insert([{ ...payload, is_active: true }]);
+    }
+
+    setSaving(false);
+    resetForm();
+    fetchAdminData();
+  };
+
+  const toggleActive = async (product: Product) => {
+    await supabase
+      .from('products')
+      .update({ is_active: !product.is_active })
+      .eq('id', product.id);
+    fetchAdminData();
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!confirm('Tem certeza que deseja excluir este produto?')) return;
+    await supabase.from('products').delete().eq('id', id);
+    fetchAdminData();
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    await supabase
+      .from('store_settings')
+      .update({
+        store_name: settings.store_name,
+        tagline: settings.tagline,
+        whatsapp_number: settings.whatsapp_number,
+        banner_url: settings.banner_url,
+      })
+      .eq('id', 1);
+    setSaving(false);
+    alert('Configurações da loja salvas com sucesso!');
+  };
+
+  if (loadingAuth) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <p className="text-slate-500 font-medium">Carregando painel...</p>
+      </div>
+    );
+  }
+
+  // Tela de Login
+  if (!session) {
+    return (
+      <div className="min-h-screen flex items-center justify-center px-4">
+        <form
+          onSubmit={handleLogin}
+          className="bg-white p-8 rounded-3xl shadow-lg border border-slate-100 w-full max-w-md space-y-5"
+        >
+          <div className="text-center">
+            <h1 className="text-2xl font-extrabold text-pink-600">
+              Painel da Mili
             </h1>
-            <p className="mt-2 text-rose-50 text-base sm:text-lg max-w-xl">
-              {settings?.tagline ||
-                'Presentes únicos e feitos com carinho sob encomenda ✨'}
+            <p className="text-sm text-slate-500 mt-1">
+              Entre para gerenciar o catálogo da loja
             </p>
+          </div>
+
+          {authError && (
+            <div className="p-3 bg-red-50 text-red-600 text-sm rounded-xl text-center font-medium">
+              {authError}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+              E-mail
+            </label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full p-3 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-pink-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+              Senha
+            </label>
+            <input
+              type="password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full p-3 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-pink-500"
+            />
           </div>
 
           <button
-            onClick={() => setIsCartOpen(true)}
-            className="relative flex items-center gap-2.5 bg-white text-pink-600 hover:bg-rose-50 font-bold px-5 py-3 rounded-2xl shadow-lg transition transform active:scale-95 cursor-pointer"
+            type="submit"
+            className="w-full py-3 bg-pink-600 hover:bg-pink-700 text-white font-bold rounded-xl transition cursor-pointer"
           >
-            <ShoppingBag className="w-5 h-5" />
-            <span>Minha Sacola</span>
-            {totalItems > 0 && (
-              <span className="bg-pink-600 text-white text-xs font-extrabold px-2 py-0.5 rounded-full">
-                {totalItems}
-              </span>
-            )}
+            Entrar no Painel
           </button>
+
+          <div className="text-center">
+            <Link href="/" className="text-xs text-slate-400 hover:text-pink-600">
+              ← Voltar para a vitrine
+            </Link>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 pb-16">
+      {/* Barra Superior Admin */}
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
+        <div className="max-w-5xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <h1 className="text-xl font-extrabold text-pink-600">
+              Admin • Personalizados da Mili
+            </h1>
+            <Link
+              href="/"
+              target="_blank"
+              className="inline-flex items-center gap-1 text-xs font-semibold bg-rose-50 text-pink-600 px-3 py-1.5 rounded-full hover:bg-rose-100"
+            >
+              Ver Loja <ExternalLink className="w-3 h-3" />
+            </Link>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setActiveTab('products')}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-bold cursor-pointer ${
+                activeTab === 'products'
+                  ? 'bg-pink-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Package className="w-4 h-4" /> Produtos
+            </button>
+            <button
+              onClick={() => setActiveTab('settings')}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-bold cursor-pointer ${
+                activeTab === 'settings'
+                  ? 'bg-pink-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Settings className="w-4 h-4" /> Capa e WhatsApp
+            </button>
+            <button
+              onClick={handleLogout}
+              className="p-2 text-slate-400 hover:text-red-600 rounded-xl cursor-pointer"
+              title="Sair"
+            >
+              <LogOut className="w-5 h-5" />
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Busca e Categorias */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-8">
-        <div className="flex flex-col md:flex-row gap-4 justify-between items-center mb-8">
-          {/* Filtro de Categorias */}
-          <div className="flex items-center gap-2 overflow-x-auto w-full md:w-auto pb-2 md:pb-0">
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition cursor-pointer ${
-                  selectedCategory === cat
-                    ? 'bg-pink-600 text-white shadow-sm'
-                    : 'bg-white text-slate-600 hover:bg-pink-50 border border-slate-200'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
+      <main className="max-w-5xl mx-auto px-4 pt-8">
+        {activeTab === 'products' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            {/* Formulário de Cadastro / Edição */}
+            <form
+              onSubmit={handleSaveProduct}
+              className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm space-y-4 h-fit"
+            >
+              <h2 className="font-extrabold text-lg text-slate-800">
+                {editingId ? 'Editar Produto' : 'Novo Produto'}
+              </h2>
 
-          {/* Campo de Busca */}
-          <div className="relative w-full md:w-72">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="Buscar produto..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-pink-500"
-            />
-          </div>
-        </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                  Nome do Produto *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: Caneca de Porcelana Personalizada"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="w-full p-2.5 border border-slate-200 rounded-xl text-sm"
+                />
+              </div>
 
-        {/* Grade de Produtos */}
-        {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {[1, 2, 3, 4, 5, 6].map((n) => (
-              <div
-                key={n}
-                className="bg-white rounded-2xl h-80 animate-pulse border border-slate-100"
-              />
-            ))}
-          </div>
-        ) : filteredProducts.length === 0 ? (
-          <div className="text-center py-20 bg-white rounded-3xl border border-slate-100">
-            <p className="text-slate-500 text-lg font-medium">
-              Nenhum produto encontrado nesta busca.
-            </p>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                    Preço (R$) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    placeholder="35.00"
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                    className="w-full p-2.5 border border-slate-200 rounded-xl text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                    Categoria *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    list="category-suggestions"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="w-full p-2.5 border border-slate-200 rounded-xl text-sm"
+                  />
+                  <datalist id="category-suggestions">
+                    <option value="Canecas" />
+                    <option value="Papelaria" />
+                    <option value="Lembrancinhas" />
+                    <option value="Kits Presente" />
+                    <option value="Camisas" />
+                  </datalist>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                  Descrição
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder="Detalhes do material, tamanho, prazo..."
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  className="w-full p-2.5 border border-slate-200 rounded-xl text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                  Foto do Produto
+                </label>
+                <label className="flex items-center justify-center gap-2 p-3 border-2 border-dashed border-pink-200 rounded-xl text-pink-600 hover:bg-pink-50 cursor-pointer text-sm font-semibold">
+                  <Upload className="w-4 h-4" />
+                  {uploading ? 'Enviando foto...' : 'Escolher imagem do aparelho'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleProductImageChange}
+                    className="hidden"
+                  />
+                </label>
+                {imageUrl && (
+                  <img
+                    src={imageUrl}
+                    alt="Prévia"
+                    className="mt-3 w-full h-40 object-cover rounded-xl border border-slate-200"
+                  />
+                )}
+              </div>
+
+              <label className="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isFeatured}
+                  onChange={(e) => setIsFeatured(e.target.checked)}
+                  className="rounded text-pink-600"
+                />
+                Destacar no topo da vitrine
+              </label>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="submit"
+                  disabled={saving || uploading}
+                  className="flex-1 py-2.5 bg-pink-600 hover:bg-pink-700 disabled:opacity-50 text-white font-bold rounded-xl flex items-center justify-center gap-1.5 text-sm cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  {saving
+                    ? 'Salvando...'
+                    : editingId
+                    ? 'Salvar Alterações'
+                    : 'Adicionar Produto'}
+                </button>
+                {editingId && (
+                  <button
+                    type="button"
+                    onClick={resetForm}
+                    className="px-3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold rounded-xl text-sm cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                )}
+              </div>
+            </form>
+
+            {/* Lista de Produtos Cadastrados */}
+            <div className="lg:col-span-2 space-y-3">
+              <h2 className="font-extrabold text-lg text-slate-800">
+                Catálogo ({products.length} itens)
+              </h2>
+
+              {products.map((product) => (
+                <div
+                  key={product.id}
+                  className={`bg-white p-4 rounded-2xl border flex items-center gap-4 transition ${
+                    product.is_active
+                      ? 'border-slate-200/80'
+                      : 'border-slate-200 opacity-60 bg-slate-100'
+                  }`}
+                >
+                  <img
+                    src={
+                      product.image_url ||
+                      'https://placehold.co/100x100/fce7f3/db2777?text=Sem+Foto'
+                    }
+                    alt={product.name}
+                    className="w-16 h-16 rounded-xl object-cover bg-rose-50 shrink-0"
+                  />
+
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-bold text-slate-800 truncate">
+                        {product.name}
+                      </h3>
+                      {product.is_featured && (
+                        <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      {product.category} •{' '}
+                      <strong className="text-pink-600">
+                        {Number(product.price).toLocaleString('pt-BR', {
+                          style: 'currency',
+                          currency: 'BRL',
+                        })}
+                      </strong>
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => toggleActive(product)}
+                      title={
+                        product.is_active ? 'Ocultar da loja' : 'Mostrar na loja'
+                      }
+                      className="p-2 text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
+                    >
+                      {product.is_active ? (
+                        <Eye className="w-4 h-4 text-emerald-600" />
+                      ) : (
+                        <EyeOff className="w-4 h-4 text-slate-400" />
+                      )}
+                    </button>
+                    <button
+                      onClick={() => startEditing(product)}
+                      title="Editar"
+                      className="p-2 text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
+                    >
+                      <Pencil className="w-4 h-4 text-blue-600" />
+                    </button>
+                    <button
+                      onClick={() => handleDelete(product.id)}
+                      title="Excluir"
+                      className="p-2 text-slate-500 hover:bg-red-50 rounded-lg cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4 text-red-600" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredProducts.map((product) => (
-              <article
-                key={product.id}
-                className="bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition overflow-hidden flex flex-col group"
-              >
-                <div className="relative aspect-square bg-rose-100/50 overflow-hidden">
-                  {product.image_url ? (
-                    <img
-                      src={product.image_url}
-                      alt={product.name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-pink-300 text-sm font-medium">
-                      Sem foto
-                    </div>
-                  )}
-
-                  <span className="absolute top-3 left-3 bg-white/90 backdrop-blur-sm text-slate-700 text-xs font-bold px-2.5 py-1 rounded-lg shadow-sm">
-                    {product.category}
-                  </span>
-
-                  {product.is_featured && (
-                    <span className="absolute top-3 right-3 bg-amber-400 text-amber-950 text-xs font-extrabold px-2.5 py-1 rounded-lg shadow-sm flex items-center gap-1">
-                      <Sparkles className="w-3 h-3" /> Destaque
-                    </span>
-                  )}
-                </div>
-
-                <div className="p-5 flex-1 flex flex-col justify-between">
-                  <div>
-                    <h2 className="text-lg font-bold text-slate-800 leading-snug">
-                      {product.name}
-                    </h2>
-                    {product.description && (
-                      <p className="text-sm text-slate-500 mt-1.5 line-clamp-2">
-                        {product.description}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="mt-5 pt-4 border-t border-slate-100">
-                    <div className="flex items-baseline justify-between mb-3">
-                      <span className="text-xs text-slate-400 font-medium">
-                        A partir de
-                      </span>
-                      <span className="text-xl font-extrabold text-pink-600">
-                        {formatPrice(product.price)}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        onClick={() => addToCart(product)}
-                        className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-pink-200 text-pink-600 hover:bg-pink-50 text-sm font-bold transition cursor-pointer"
-                      >
-                        <Plus className="w-4 h-4" /> Sacola
-                      </button>
-                      <button
-                        onClick={() => sendWhatsAppOrder(product)}
-                        className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition shadow-sm cursor-pointer"
-                      >
-                        <MessageCircle className="w-4 h-4" /> Pedir
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </main>
-
-      {/* Footer */}
-      <footer className="bg-white border-t border-slate-200/70 py-6 mt-12">
-        <div className="max-w-6xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-slate-500">
-          <p>
-            © {new Date().getFullYear()} {settings?.store_name || 'Personalizados da Mili'}. Todos os direitos reservados.
-          </p>
-          <Link
-            href="/admin"
-            className="inline-flex items-center gap-1.5 text-slate-400 hover:text-pink-600 transition"
+          /* Aba de Configurações da Loja */
+          <form
+            onSubmit={handleSaveSettings}
+            className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm max-w-xl space-y-4"
           >
-            <Lock className="w-3.5 h-3.5" /> Área da Mili
-          </Link>
-        </div>
-      </footer>
+            <h2 className="font-extrabold text-lg text-slate-800">
+              Identidade e Contato da Loja
+            </h2>
 
-      {/* Drawer da Sacola de Orçamento */}
-      {isCartOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex justify-end">
-          <div className="bg-white w-full max-w-md h-full flex flex-col shadow-2xl">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <ShoppingBag className="w-5 h-5 text-pink-600" />
-                <h3 className="font-bold text-lg">Sua Sacola de Pedido</h3>
-              </div>
-              <button
-                onClick={() => setIsCartOpen(false)}
-                className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                Nome da Loja
+              </label>
+              <input
+                type="text"
+                required
+                value={settings.store_name}
+                onChange={(e) =>
+                  setSettings({ ...settings, store_name: e.target.value })
+                }
+                className="w-full p-2.5 border border-slate-200 rounded-xl text-sm"
+              />
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-4">
-              {cart.length === 0 ? (
-                <div className="text-center py-16 text-slate-400">
-                  <ShoppingBag className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                  <p>Sua sacola está vazia.</p>
-                  <p className="text-xs mt-1">
-                    Adicione produtos para montar seu pedido no WhatsApp!
-                  </p>
-                </div>
-              ) : (
-                <>
-                  {cart.map((item) => (
-                    <div
-                      key={item.product.id}
-                      className="flex items-center gap-3 bg-slate-50 p-3 rounded-xl border border-slate-100"
-                    >
-                      {item.product.image_url && (
-                        <img
-                          src={item.product.image_url}
-                          alt={item.product.name}
-                          className="w-16 h-16 rounded-lg object-cover"
-                        />
-                      )}
-                      <div className="flex-1 min-w-0">
-                        <p className="font-bold text-sm text-slate-800 truncate">
-                          {item.product.name}
-                        </p>
-                        <p className="text-xs font-semibold text-pink-600">
-                          {formatPrice(item.product.price)} cada
-                        </p>
-                        <div className="flex items-center gap-2 mt-2">
-                          <button
-                            onClick={() => updateQuantity(item.product.id, -1)}
-                            className="p-1 rounded-md bg-white border border-slate-200 hover:bg-slate-100 cursor-pointer"
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
-                          <span className="text-sm font-bold w-5 text-center">
-                            {item.quantity}
-                          </span>
-                          <button
-                            onClick={() => updateQuantity(item.product.id, 1)}
-                            className="p-1 rounded-md bg-white border border-slate-200 hover:bg-slate-100 cursor-pointer"
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        </div>
-                      </div>
-                      <button
-                        onClick={() =>
-                          updateQuantity(item.product.id, -item.quantity)
-                        }
-                        className="p-2 text-slate-400 hover:text-red-500 cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
+            <div>
+              <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                Frase de Destaque (Subtítulo)
+              </label>
+              <input
+                type="text"
+                value={settings.tagline}
+                onChange={(e) =>
+                  setSettings({ ...settings, tagline: e.target.value })
+                }
+                className="w-full p-2.5 border border-slate-200 rounded-xl text-sm"
+              />
+            </div>
 
-                  <div className="pt-2">
-                    <label className="block text-xs font-bold text-slate-600 uppercase mb-1.5">
-                      Observações da personalização (opcional)
-                    </label>
-                    <textarea
-                      rows={3}
-                      placeholder="Ex: Nome para colocar na caneca, tema da festa, data..."
-                      value={customNote}
-                      onChange={(e) => setCustomNote(e.target.value)}
-                      className="w-full p-3 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-pink-500"
-                    />
-                  </div>
-                </>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                WhatsApp para Pedidos (com DDD e 55)
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="Ex: 5571999999999"
+                value={settings.whatsapp_number}
+                onChange={(e) =>
+                  setSettings({ ...settings, whatsapp_number: e.target.value })
+                }
+                className="w-full p-2.5 border border-slate-200 rounded-xl text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                Imagem de Capa (Banner)
+              </label>
+              <label className="flex items-center justify-center gap-2 p-3 border-2 border-dashed border-pink-200 rounded-xl text-pink-600 hover:bg-pink-50 cursor-pointer text-sm font-semibold">
+                <Upload className="w-4 h-4" />
+                {uploading ? 'Enviando capa...' : 'Trocar imagem de capa'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleBannerImageChange}
+                  className="hidden"
+                />
+              </label>
+              {settings.banner_url && (
+                <img
+                  src={settings.banner_url}
+                  alt="Capa atual"
+                  className="mt-3 w-full h-36 object-cover rounded-xl border border-slate-200"
+                />
               )}
             </div>
 
-            {cart.length > 0 && (
-              <div className="p-5 border-t border-slate-100 bg-slate-50 space-y-3">
-                <div className="flex items-center justify-between text-base font-bold">
-                  <span>Total Estimado:</span>
-                  <span className="text-xl text-pink-600">
-                    {formatPrice(cartTotal)}
-                  </span>
-                </div>
-                <button
-                  onClick={() => sendWhatsAppOrder()}
-                  className="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md flex items-center justify-center gap-2 transition cursor-pointer"
-                >
-                  <MessageCircle className="w-5 h-5" /> Finalizar Pedido no WhatsApp
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+            <button
+              type="submit"
+              disabled={saving || uploading}
+              className="w-full py-3 bg-pink-600 hover:bg-pink-700 text-white font-bold rounded-xl flex items-center justify-center gap-2 text-sm cursor-pointer"
+            >
+              <Save className="w-4 h-4" /> Salvar Configurações
+            </button>
+          </form>
+        )}
+      </main>
     </div>
   );
 }
