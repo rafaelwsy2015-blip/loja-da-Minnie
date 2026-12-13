@@ -1,7 +1,0 @@
-@import "tailwindcss";
-
-@layer base {
-  body {
-    @apply bg-rose-50/40 text-slate-800 antialiased selection:bg-pink-200 selection:text-pink-900;
-  }
-}
