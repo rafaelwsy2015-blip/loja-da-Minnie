@@ -68,7 +68,18 @@ export default function StorefrontPage() {
   const categories = useMemo(() => {
     const unique = Array.from(new Set(products.map((p) => p.category || 'Geral')));
     return ['Todos', ...unique];
-  }, [products]);
+  }, [products]);export default function AdminPage() {
+  return (
+    <main className="min-h-screen flex items-center justify-center p-6">
+      <div className="max-w-md w-full bg-white p-6 rounded-2xl shadow">
+        <h1 className="text-xl font-bold">Painel Admin - Personalizados da Mili</h1>
+        <p className="text-sm text-gray-600 mt-2">
+          Área administrativa em configuração.
+        </p>
+      </div>
+    </main>
+  );
+}
 
   const filteredProducts = useMemo(() => {
     return products.filter((item) => {
